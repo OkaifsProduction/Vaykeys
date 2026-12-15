@@ -76,3 +76,7 @@ Oude `.doc`-bestanden worden via het geïnstalleerde Microsoft Word gelezen (all
 * Draait Word of Outlook **als administrator**, start Vaykeys dan ook als administrator.
   Anders laat Windows het invoegen niet toe. De aanhef staat dan wel op het klembord en Ctrl+V werkt.
 * Vaykeys is volledig nieuw geschreven en bevat geen code of onderdelen van andere programma's.
+
+## License
+
+MIT, see [LICENSE](LICENSE).
