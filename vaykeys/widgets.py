@@ -1,0 +1,309 @@
+"""Reusable UI pieces for Vaykeys."""
+from pathlib import Path
+
+from PySide6.QtCore import Qt, QTimer, QRectF, Signal
+from PySide6.QtGui import QColor, QIcon, QPainter, QPixmap, QLinearGradient, QFont, QPainterPath
+from PySide6.QtWidgets import (
+    QDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QListWidget, QPlainTextEdit,
+    QPushButton, QVBoxLayout, QWidget, QApplication, QListWidgetItem
+)
+
+from .themes import THEMES
+
+
+# --- small factories ---------------------------------------------------------
+def label(text, obj=None, wrap=False):
+    w = QLabel(text)
+    if obj:
+        w.setObjectName(obj)
+    if wrap:
+        w.setWordWrap(True)
+    return w
+
+
+def button(text, kind=None, tooltip=None):
+    b = QPushButton(text)
+    b.setCursor(Qt.PointingHandCursor)
+    if kind:
+        b.setProperty(kind, True)
+    if tooltip:
+        b.setToolTip(tooltip)
+    return b
+
+
+def card(spacing=10, margins=(20, 18, 20, 18), obj="card"):
+    frame = QFrame()
+    frame.setObjectName(obj)
+    lay = QVBoxLayout(frame)
+    lay.setContentsMargins(*margins)
+    lay.setSpacing(spacing)
+    return frame, lay
+
+
+def tip(text):
+    frame, lay = card(4, (14, 10, 14, 10), "tip")
+    lay.addWidget(label("💡  " + text, "help", wrap=True))
+    return frame
+
+
+def field(caption_text, widget, help_text=None):
+    box = QVBoxLayout()
+    box.setSpacing(5)
+    box.addWidget(label(caption_text.upper(), "caption"))
+    if isinstance(widget, QWidget):
+        box.addWidget(widget)
+    else:
+        box.addLayout(widget)
+    if help_text:
+        box.addWidget(label(help_text, "help", wrap=True))
+    return box
+
+
+def make_icon(theme_key="aurora", size=64, paused=False):
+    t = THEMES[theme_key]
+    pm = QPixmap(size, size)
+    pm.fill(Qt.transparent)
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.Antialiasing)
+    grad = QLinearGradient(0, 0, size, size)
+    c1, c2 = QColor(t["accent"]), QColor(t["accent2"])
+    if paused:
+        c1, c2 = QColor("#7C7C88"), QColor("#55555F")
+    grad.setColorAt(0, c1)
+    grad.setColorAt(1, c2)
+    path = QPainterPath()
+    path.addRoundedRect(QRectF(2, 2, size - 4, size - 4), size * 0.26, size * 0.26)
+    p.fillPath(path, grad)
+    p.setPen(QColor(t["onAccent"]) if not paused else QColor("white"))
+    f = QFont("Segoe UI", int(size * 0.46))
+    f.setBold(True)
+    p.setFont(f)
+    p.drawText(QRectF(0, 0, size, size * 0.98), Qt.AlignCenter, "V")
+    p.end()
+    return QIcon(pm)
+
+
+# --- style preview -----------------------------------------------------------
+class ThemePreview(QWidget):
+    def __init__(self, key):
+        super().__init__()
+        self.t = THEMES[key]
+        self.setMinimumHeight(150)
+
+    def paintEvent(self, _):
+        t = self.t
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        r = QRectF(self.rect()).adjusted(1, 1, -1, -1)
+        rad = 6 if t["radius"] == "4px" else 12
+
+        def rr(rect, color, radius=rad):
+            path = QPainterPath()
+            path.addRoundedRect(rect, radius, radius)
+            p.fillPath(path, color)
+
+        rr(r, QColor(t["bg"]))
+        if r.height() < 100:  # compact swatch
+            grad = QLinearGradient(0, 0, r.width(), 0)
+            grad.setColorAt(0, QColor(t["accent"]))
+            grad.setColorAt(1, QColor(t["accent2"]))
+            c = QRectF(r.x() + 12, r.y() + 12, r.width() - 24, r.height() - 24)
+            rr(c, QColor(t["surface"]), 6)
+            rr(QRectF(c.x() + 10, c.y() + 10, c.width() * 0.5, 7), QColor(t["text"]), 3)
+            rr(QRectF(c.x() + 10, c.y() + 23, c.width() * 0.35, 6), QColor(t["muted"]), 3)
+            rr(QRectF(c.right() - 52, c.bottom() - 20, 42, 12), grad, 4)
+            p.end()
+            return
+        side = QRectF(r.x(), r.y(), r.width() * 0.27, r.height())
+        rr(side, QColor(t["sidebar"]))
+        p.setPen(QColor(t["border"]))
+        p.drawLine(side.topRight(), side.bottomRight())
+        grad = QLinearGradient(0, 0, r.width(), 0)
+        grad.setColorAt(0, QColor(t["accent"]))
+        grad.setColorAt(1, QColor(t["accent2"]))
+        rr(QRectF(side.x() + 10, side.y() + 12, 18, 18), grad, 5)
+        for i in range(4):
+            y = side.y() + 44 + i * 22
+            if i == 1:
+                rr(QRectF(side.x() + 7, y - 4, side.width() - 14, 18), QColor(t["accent"]) if t["accent"] == t["accent2"]
+                   else QColor(t["selected"]), 5)
+            rr(QRectF(side.x() + 14, y + 1, side.width() * 0.5, 7), QColor(t["muted"]), 3)
+        main_x = side.right() + 14
+        rr(QRectF(main_x, r.y() + 14, r.width() * 0.32, 11), QColor(t["text"]), 4)
+        c = QRectF(main_x, r.y() + 36, r.right() - main_x - 14, r.height() - 50)
+        rr(c, QColor(t["surface"]))
+        p.setPen(QColor(t["border"]))
+        path = QPainterPath()
+        path.addRoundedRect(c, rad, rad)
+        p.drawPath(path)
+        for i in range(3):
+            rr(QRectF(c.x() + 12, c.y() + 14 + i * 20, c.width() * (0.75 - i * 0.15), 8), QColor(t["muted"]), 3)
+        rr(QRectF(c.x() + 12, c.bottom() - 30, 70, 20), grad, 5 if rad > 6 else 3)
+        rr(QRectF(c.x() + 90, c.bottom() - 30, 50, 20), QColor(t["hover"]), 5 if rad > 6 else 3)
+        p.end()
+
+
+# --- document picker ---------------------------------------------------------
+class DocPickerDialog(QDialog):
+    """Small window with one field: type the surname, press Enter.
+
+    While typing, the matching ID documents appear right away (the list of
+    documents is kept in memory). Enter takes the highlighted one; ↑↓ choose.
+    Only reads existing documents in the chosen folder. Nothing is written.
+    """
+    HINT = "Typ de achternaam en druk op Enter."
+
+    def __init__(self, block, parent=None, test_mode=False, library=None):
+        super().__init__(parent)
+        if library is None:
+            from .library import Library
+            library = Library(block, prefetch=False)
+        self.library = library
+        self.block = block
+        self.matches = []
+        self.selected_text = ""
+        self.selected_path = None
+        self.setWindowTitle("Vaykeys")
+        self.setWindowFlags(Qt.Dialog | Qt.WindowStaysOnTopHint | Qt.WindowCloseButtonHint)
+        self.setFixedWidth(440)
+
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(18, 16, 18, 16)
+        lay.setSpacing(8)
+        lay.addWidget(label("ACHTERNAAM" + ("  ·  PROBEREN" if test_mode else ""), "caption"))
+        self.search_box = QLineEdit()
+        self.search_box.setPlaceholderText("bv. Vermeulen")
+        f = self.search_box.font()
+        f.setPointSize(f.pointSize() + 4)
+        self.search_box.setFont(f)
+        self.search_box.setMinimumHeight(46)
+        lay.addWidget(self.search_box)
+
+        self.results = QListWidget()
+        self.results.setMaximumHeight(150)
+        self.results.hide()
+        lay.addWidget(self.results)
+        self.status = label(self.HINT, "help", wrap=True)
+        lay.addWidget(self.status)
+
+        self.search_box.returnPressed.connect(self.on_enter)
+        self.search_box.textEdited.connect(self.on_edit)
+        self.results.itemActivated.connect(lambda _: self.choose(self.results.currentRow()))
+        self.search_box.installEventFilter(self)
+        self.adjustSize()
+        self.library.refresh_if_old()   # new documents show up without restarting
+        self.library.warm_word()        # old .doc files: Word starts while you type
+
+    # arrow keys in the name field move through the list
+    def eventFilter(self, obj, event):
+        if obj is self.search_box and event.type() == event.Type.KeyPress and self.results.isVisible():
+            if event.key() in (Qt.Key_Down, Qt.Key_Up):
+                step = 1 if event.key() == Qt.Key_Down else -1
+                row = max(0, min(self.results.count() - 1, self.results.currentRow() + step))
+                self.results.setCurrentRow(row)
+                return True
+        return super().eventFilter(obj, event)
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self.raise_()
+        self.activateWindow()
+        from . import winapi
+        if winapi.IS_WINDOWS:  # opened by a hotkey while Word/Outlook has the focus
+            try:
+                winapi.activate(int(self.winId()))
+            except Exception:
+                pass
+        self.search_box.setFocus()
+
+    def set_status(self, text):
+        self.status.setText(text)
+        self.adjustSize()
+
+    def show_matches(self, query, exact, similar, live=False):
+        self.matches = exact + similar  # exact '<naam> id' first, then similar names
+        if not self.matches:
+            self.results.hide()
+            self.adjustSize()
+            return
+        root = self.library.folder
+        stems = [p.stem.casefold() for p in self.matches]
+        self.results.clear()
+        for path in self.matches:
+            # Same file name in two subfolders: show the subfolder too.
+            try:
+                text = str(path.relative_to(root)) if stems.count(path.stem.casefold()) > 1 else path.stem
+            except ValueError:
+                text = path.stem
+            item = QListWidgetItem(text)
+            item.setToolTip(str(path))
+            self.results.addItem(item)
+        self.results.setCurrentRow(0)
+        self.results.show()
+        if len(self.matches) == 1:
+            self.set_status("Druk Enter om in te voegen.")
+        elif exact:
+            self.set_status(f"Enter = {self.results.item(0).text()}. Andere naam? Kies met ↑↓ en Enter.")
+        elif live:
+            self.set_status("Kies met ↑↓ en druk Enter.")
+        else:
+            self.set_status(f"Geen '{query} id' gevonden. Bedoel je… (↑↓ en Enter)")
+
+    def on_edit(self, text):
+        """Show the matching names while typing (from memory, so instant)."""
+        query = text.strip()
+        if len(query) < 2 or self.library.entries is None:
+            self.matches = []
+            self.results.hide()
+            self.set_status(self.HINT)
+            return
+        try:
+            exact, similar = self.library.search(query)
+        except Exception:
+            return  # shown on Enter
+        self.show_matches(query, exact, similar, live=True)
+        if not self.matches:
+            self.set_status(f"Nog geen ID-document voor '{query}'.")
+
+    def on_enter(self):
+        query = self.search_box.text().strip()
+        if not query:
+            return
+        if self.results.isVisible() and self.matches:
+            self.choose(self.results.currentRow())
+            return
+        try:
+            exact, similar = self.library.search(query, rescan_if_missing=True)
+        except Exception as exc:
+            self.set_status(f"⚠  {exc}")
+            return
+        self.show_matches(query, exact, similar)
+        if not self.matches:
+            self.set_status(f"⚠  Geen document '{query} id' gevonden.")
+        elif len(self.matches) == 1:
+            self.choose(0)
+
+    def choose(self, row):
+        if not (0 <= row < len(self.matches)):
+            return
+        path = self.matches[row]
+        job = self.library.request(path)
+        if not job.done.is_set():
+            self.set_status(f"{path.name} wordt gelezen…")
+            self.search_box.setEnabled(False)
+            while not job.done.wait(0.02):
+                QApplication.processEvents()
+            self.search_box.setEnabled(True)
+            self.search_box.setFocus()
+        if job.error:
+            self.set_status(f"⚠  {path.name}: {job.error}")
+            return
+        self.selected_text = job.text
+        self.selected_path = path
+        self.accept()
+
+
+class KeyBadge(QLabel):
+    def __init__(self, text):
+        super().__init__(text)
+        self.setObjectName("kbd")
