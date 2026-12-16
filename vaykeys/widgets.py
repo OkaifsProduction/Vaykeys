@@ -303,6 +303,128 @@ class DocPickerDialog(QDialog):
         self.accept()
 
 
+class ScanPickerDialog(QDialog):
+    """Small window to pick one or more scans to attach to the open mail.
+
+    Shows the newest scans right away; typing filters on the file name (and
+    subfolder). Enter attaches the highlighted file(s). Nothing is changed.
+    """
+    HINT = "Typ een naam of een woord uit de bestandsnaam. Enter = bijlage toevoegen."
+
+    def __init__(self, library, parent=None, test_mode=False):
+        super().__init__(parent)
+        self.library = library
+        self.matches = []
+        self.selected_paths = []
+        self.setWindowTitle("Vaykeys — scan als bijlage")
+        self.setWindowFlags(Qt.Dialog | Qt.WindowStaysOnTopHint | Qt.WindowCloseButtonHint)
+        self.setFixedWidth(560)
+
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(18, 16, 18, 16)
+        lay.setSpacing(8)
+        lay.addWidget(label("SCAN ALS BIJLAGE" + ("  ·  PROBEREN" if test_mode else ""), "caption"))
+        self.search_box = QLineEdit()
+        self.search_box.setPlaceholderText("bv. Vermeulen beschikking")
+        f = self.search_box.font()
+        f.setPointSize(f.pointSize() + 4)
+        self.search_box.setFont(f)
+        self.search_box.setMinimumHeight(46)
+        lay.addWidget(self.search_box)
+
+        self.results = QListWidget()
+        self.results.setSelectionMode(QListWidget.ExtendedSelection)
+        self.results.setMinimumHeight(260)
+        lay.addWidget(self.results)
+        self.status = label(self.HINT, "help", wrap=True)
+        lay.addWidget(self.status)
+
+        self.search_box.returnPressed.connect(self.on_enter)
+        self.search_box.textEdited.connect(self.refresh_list)
+        self.results.itemActivated.connect(lambda _: self.on_enter())
+        self.search_box.installEventFilter(self)
+        self.results.installEventFilter(self)
+        self.library.indexed.connect(lambda: self.refresh_list(self.search_box.text()))
+        self.library.refresh_if_old()   # a scan made a minute ago shows up too
+        self.refresh_list("")
+
+    def eventFilter(self, obj, event):
+        if event.type() == event.Type.KeyPress:
+            key, mods = event.key(), event.modifiers()
+            if obj is self.search_box and key in (Qt.Key_Down, Qt.Key_Up) and self.results.count():
+                step = 1 if key == Qt.Key_Down else -1
+                row = max(0, min(self.results.count() - 1, self.results.currentRow() + step))
+                if mods & Qt.ShiftModifier:   # Shift+↑↓: several files at once
+                    self.results.setCurrentRow(row, self.results.selectionModel().SelectionFlag.Select)
+                else:
+                    self.results.setCurrentRow(row)
+                return True
+            if obj is self.results and key in (Qt.Key_Return, Qt.Key_Enter):
+                self.on_enter()
+                return True
+        return super().eventFilter(obj, event)
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self.raise_()
+        self.activateWindow()
+        from . import winapi
+        if winapi.IS_WINDOWS:
+            try:
+                winapi.activate(int(self.winId()))
+            except Exception:
+                pass
+        self.search_box.setFocus()
+
+    def refresh_list(self, text):
+        if self.library.items is None:
+            self.results.clear()
+            self.status.setText("De map met scans wordt doorzocht…")
+            return
+        try:
+            self.matches = self.library.search(text)
+        except Exception as exc:
+            self.matches = []
+            self.results.clear()
+            self.status.setText(f"⚠  {exc}\nKies de juiste map in Vaykeys (Map met scans → Wijzigen…).")
+            return
+        import datetime
+        self.results.clear()
+        root = Path(self.library.folder)
+        for path in self.matches:
+            try:
+                when = datetime.datetime.fromtimestamp(path.stat().st_mtime).strftime("%d-%m-%Y %H:%M")
+            except OSError:
+                when = ""
+            try:
+                sub = str(path.parent.relative_to(root))
+            except ValueError:
+                sub = ""
+            item = QListWidgetItem(f"{path.name}\n{when}" + (f"   ·   {sub}" if sub and sub != "." else ""))
+            item.setToolTip(str(path))
+            self.results.addItem(item)
+        if self.matches:
+            self.results.setCurrentRow(0)
+        query = text.strip()
+        if not query:
+            self.status.setText("Dit zijn je nieuwste scans. " + self.HINT)
+        elif not self.matches:
+            self.status.setText(f"Geen scan gevonden met '{query}' in de naam.")
+        elif len(self.matches) == 1:
+            self.status.setText("Druk Enter om deze scan toe te voegen.")
+        else:
+            self.status.setText(f"{len(self.matches)} scans, nieuwste bovenaan. Kies met ↑↓ "
+                                "(Shift+↑↓ voor meerdere) en druk Enter.")
+
+    def on_enter(self):
+        rows = sorted(i.row() for i in self.results.selectedIndexes())
+        paths = [self.matches[r] for r in rows if 0 <= r < len(self.matches)]
+        if not paths:
+            return
+        self.selected_paths = paths
+        self.accept()
+
+
 class KeyBadge(QLabel):
     def __init__(self, text):
         super().__init__(text)

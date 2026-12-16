@@ -90,3 +90,27 @@ def foreground_window():
     user32 = ctypes.windll.user32
     user32.GetForegroundWindow.restype = wintypes.HWND
     return user32.GetForegroundWindow()
+
+
+def process_name(hwnd):
+    """'OUTLOOK.EXE', 'olk.exe', 'WINWORD.EXE', ... for the program that owns *hwnd* ('' if unknown)."""
+    if not (IS_WINDOWS and hwnd):
+        return ""
+    import ctypes
+    from ctypes import wintypes
+    user32, kernel32 = ctypes.WinDLL("user32"), ctypes.WinDLL("kernel32")  # own copies: own argtypes
+    user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+    kernel32.OpenProcess.restype = wintypes.HANDLE
+    pid = wintypes.DWORD()
+    user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+    handle = kernel32.OpenProcess(0x1000, False, pid.value)  # PROCESS_QUERY_LIMITED_INFORMATION
+    if not handle:
+        return ""
+    try:
+        buf = ctypes.create_unicode_buffer(1024)
+        size = wintypes.DWORD(len(buf))
+        if kernel32.QueryFullProcessImageNameW(handle, 0, buf, ctypes.byref(size)):
+            return buf.value.replace("/", "\\").rsplit("\\", 1)[-1]
+        return ""
+    finally:
+        kernel32.CloseHandle(handle)

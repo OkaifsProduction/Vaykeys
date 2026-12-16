@@ -3,36 +3,42 @@
 Vaykeys does one thing: with the cursor in Word or Outlook, press the hotkey,
 type a surname, and the aanhef from that person's existing ID document is
 inserted at the cursor. Documents are only read, never changed or created.
+
+Second hotkey: pick a scan (e.g. a beschikking of the vrederechter) and attach it
+to the mail you are writing in Outlook. The scan itself is only read.
 """
 import os
 import platform
 import sys
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QMimeData, QObject, QTimer, Signal
+from PySide6.QtCore import Qt, QMimeData, QObject, QTimer, QUrl, Signal
 from PySide6.QtGui import QKeySequence
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QDialog, QFileDialog, QFrame, QHBoxLayout, QLineEdit,
-    QMainWindow, QMenu, QMessageBox, QSystemTrayIcon, QVBoxLayout, QWidget, QKeySequenceEdit
+    QMainWindow, QMenu, QMessageBox, QScrollArea, QSystemTrayIcon, QVBoxLayout, QWidget, QKeySequenceEdit
 )
 
 from . import winapi
 from .documents import AANHEF
 from .library import Library
 from .keys import press_combo
+from .scans import DEFAULT_SCANS_FOLDER, NoMailOpen, ScanLibrary, attach_with_outlook
 from .listeners import HotkeyManager
 from .store import Store
 from .themes import THEMES, DEFAULT_THEME, stylesheet
-from .widgets import DocPickerDialog, ThemePreview, button, card, label, make_icon, KeyBadge
+from .widgets import DocPickerDialog, ScanPickerDialog, ThemePreview, button, card, label, make_icon, KeyBadge
 
 APP_NAME = "Vaykeys"
-VERSION = "1.5"
+VERSION = "1.6"
 DEFAULT_HOTKEY = "Ctrl+Alt+B"
+DEFAULT_SCAN_HOTKEY = "Ctrl+Alt+S"
 
 
 class Bridge(QObject):
     """Moves hotkey presses from the listener thread to the Qt main thread."""
     open_picker = Signal()
+    open_scans = Signal()
 
 
 class HotkeyEdit(QWidget):
@@ -76,14 +82,17 @@ class MainWindow(QMainWindow):
 
         self.bridge = Bridge()
         self.bridge.open_picker.connect(self.open_picker)
+        self.bridge.open_scans.connect(self.open_scans)
         self.hotkeys = HotkeyManager()
 
         self.library = Library(dict(AANHEF, folder=self.store.get_setting("folder", AANHEF["folder"])))
         self.library.indexed.connect(self.update_folder_info)
+        self.scans = ScanLibrary(self.store.get_setting("scans_folder", DEFAULT_SCANS_FOLDER))
+        self.scans.indexed.connect(self.update_folder_info)
 
         self.setWindowTitle(APP_NAME)
-        self.resize(720, 840)
-        self.setMinimumSize(640, 700)
+        self.resize(720, 900)
+        self.setMinimumSize(640, 560)
         self._build()
         self._build_tray()
         self.apply_theme(self.theme_key)
@@ -97,7 +106,12 @@ class MainWindow(QMainWindow):
     def _build(self):
         root = QWidget()
         root.setObjectName("page")
-        self.setCentralWidget(root)
+        scroll = QScrollArea()  # small screens: the window scrolls instead of squeezing
+        scroll.setObjectName("page")
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.NoFrame)
+        scroll.setWidget(root)
+        self.setCentralWidget(scroll)
         lay = QVBoxLayout(root)
         lay.setContentsMargins(28, 24, 28, 20)
         lay.setSpacing(14)
@@ -168,6 +182,39 @@ class MainWindow(QMainWindow):
         self.hk1.changed.connect(lambda t: self.save_hotkey("hotkey", t))
         l.addWidget(self.hk1)
         l.addWidget(label("Om te wijzigen: klik in het vak en druk de nieuwe combinatie in.", "help", wrap=True))
+        lay.addWidget(c)
+
+        # Scans as attachment
+        c, l = card(8)
+        l.addWidget(label("SCAN ALS BIJLAGE IN OUTLOOK", "caption"))
+        row = QHBoxLayout()
+        row.setSpacing(8)
+        row.addWidget(label("In een mail die je schrijft: druk", None))
+        self.badge2 = KeyBadge("")
+        row.addWidget(self.badge2)
+        row.addWidget(label("— zoek de scan en druk Enter.", None))
+        row.addStretch()
+        l.addLayout(row)
+        row = QHBoxLayout()
+        self.scans_edit = QLineEdit(self.store.get_setting("scans_folder", DEFAULT_SCANS_FOLDER))
+        self.scans_edit.setReadOnly(True)
+        change = button("Wijzigen…", "quiet")
+        change.clicked.connect(self.choose_scans_folder)
+        row.addWidget(self.scans_edit, 1)
+        row.addWidget(change)
+        l.addLayout(row)
+        self.scans_info = label("", "help", wrap=True)
+        l.addWidget(self.scans_info)
+        row = QHBoxLayout()
+        self.hk2 = HotkeyEdit()
+        self.hk2.set_text(self.store.get_setting("scan_hotkey", DEFAULT_SCAN_HOTKEY))
+        self.hk2.changed.connect(lambda t: self.save_hotkey("scan_hotkey", t))
+        row.addWidget(self.hk2, 1)
+        test2 = button("Proberen", "quiet")
+        test2.setToolTip("Opent het scanvenster hier, zonder iets toe te voegen")
+        test2.clicked.connect(self.try_scans)
+        row.addWidget(test2)
+        l.addLayout(row)
         lay.addWidget(c)
 
         # Style
@@ -247,9 +294,17 @@ class MainWindow(QMainWindow):
     def hotkey_list(self):
         return [self.hk1.text()] if self.hk1.text() else []
 
+    def hotkey_map(self):
+        mapping = {}
+        if self.hk1.text():
+            mapping[self.hk1.text()] = self.bridge.open_picker.emit
+        if self.hk2.text() and self.hk2.text() != self.hk1.text():
+            mapping[self.hk2.text()] = self.bridge.open_scans.emit
+        return mapping
+
     def update_status(self):
-        keys = self.hotkey_list()
-        self.badge1.setText(keys[0] if keys else "—")
+        self.badge1.setText(self.hk1.text() or "—")
+        self.badge2.setText(self.hk2.text() or "—")
         if self.paused:
             text, obj = "❚❚ Gepauzeerd", "pillOff"
             self.footer.setText("Vaykeys staat op pauze: de sneltoetsen doen nu niets.")
@@ -279,6 +334,22 @@ class MainWindow(QMainWindow):
         else:
             self.folder_info.setText(f"{lib.total} documenten gevonden, waarvan {len(lib.entries)} ID-documenten. "
                                      "Ook submappen worden doorzocht. Vaykeys opent ze alleen om te lezen.")
+        scans = self.scans
+        if scans.items is None:
+            self.scans_info.setText("De map met scans wordt doorzocht…")
+        elif scans.error:
+            self.scans_info.setText("⚠  Deze map bestaat niet op deze computer. Kies de map met je scans via Wijzigen…")
+        else:
+            self.scans_info.setText(f"{len(scans.items)} bestanden gevonden (ook in submappen). Outlook voegt een "
+                                    "kopie toe aan je mail; de scan zelf blijft onaangeroerd.")
+
+    def choose_scans_folder(self):
+        path = QFileDialog.getExistingDirectory(self, "Kies de map met de scans", self.scans_edit.text())
+        if path:
+            self.scans_edit.setText(str(Path(path)))
+            self.store.set_setting("scans_folder", str(Path(path)))
+            self.scans.set_folder(str(Path(path)))
+            self.update_folder_info()
 
     def choose_folder(self):
         path = QFileDialog.getExistingDirectory(self, "Kies de map met de documenten", self.folder_edit.text())
@@ -302,7 +373,9 @@ class MainWindow(QMainWindow):
             self.update_status()
             return
         try:
-            errors = self.hotkeys.apply({k: self.bridge.open_picker.emit for k in self.hotkey_list()})
+            errors = self.hotkeys.apply(self.hotkey_map())
+            if self.hk2.text() and self.hk2.text() == self.hk1.text():
+                errors.append("⚠  De twee sneltoetsen zijn gelijk. Kies voor de scans een andere combinatie.")
             self.listener_error = "  ".join(errors)
             self.listeners_ok = not errors
         except Exception as exc:
@@ -337,6 +410,68 @@ class MainWindow(QMainWindow):
         finally:
             self.picker_open = False
 
+    def open_scans(self):
+        if self.picker_open:
+            return
+        target = winapi.foreground_window()  # the mail you are writing
+        program = winapi.process_name(target).casefold()
+        if program == "winword.exe":
+            self.notify("Een scan als bijlage kan alleen in een mail. Zet je cursor in een Outlook-mail en "
+                        f"druk opnieuw {self.hk2.text()}.", warn=True)
+            return
+        self.picker_open = True
+        try:
+            dialog = ScanPickerDialog(self.scans)
+            if dialog.exec() == QDialog.DialogCode.Accepted and dialog.selected_paths:
+                self.attach_files(dialog.selected_paths, target, program)
+        finally:
+            self.picker_open = False
+
+    def try_scans(self):
+        dialog = ScanPickerDialog(self.scans, self, test_mode=True)
+        if dialog.exec() == QDialog.DialogCode.Accepted and dialog.selected_paths:
+            names = "\n".join("• " + p.name for p in dialog.selected_paths)
+            QMessageBox.information(self, APP_NAME, f"Gekozen:\n{names}\n\nMet de sneltoets in een Outlook-mail "
+                                                    "worden deze bestanden als bijlage toegevoegd.")
+
+    def notify(self, text, warn=False):
+        box = QMessageBox(QMessageBox.Icon.Warning if warn else QMessageBox.Icon.Information, APP_NAME, text)
+        box.setWindowFlag(Qt.WindowStaysOnTopHint, True)
+        box.exec()
+
+    def attach_files(self, paths, target_hwnd, program):
+        """Attach *paths* to the mail in *target_hwnd*.
+
+        Classic Outlook: added directly to the open mail. Other mail programs (new
+        Outlook, Outlook in the browser): the files are pasted, which also adds them
+        as attachments. The files themselves are only read.
+        """
+        names = ", ".join(p.name for p in paths)
+        if program == "outlook.exe":
+            try:
+                attach_with_outlook(paths)
+            except NoMailOpen as exc:
+                self.notify(str(exc), warn=True)
+                return
+            except Exception:
+                self.paste_files(paths, target_hwnd)  # e.g. Outlook runs as administrator: paste instead
+                return
+            if target_hwnd:
+                try:
+                    winapi.activate(target_hwnd)
+                except Exception:
+                    pass
+            if self.tray:
+                self.tray.showMessage(APP_NAME, f"Toegevoegd als bijlage: {names}")
+            return
+        self.paste_files(paths, target_hwnd)
+
+    def paste_files(self, paths, target_hwnd):
+        mime = QMimeData()
+        mime.setUrls([QUrl.fromLocalFile(str(p)) for p in paths])
+        self._paste(mime, target_hwnd, "De bestanden staan op het klembord. Plak ze in je mail met Ctrl+V.",
+                    restore_after=3000)
+
     def try_it(self):
         dialog = DocPickerDialog(self.block(), self, test_mode=True, library=self.library)
         if dialog.exec() == QDialog.DialogCode.Accepted and dialog.selected_text:
@@ -346,13 +481,18 @@ class MainWindow(QMainWindow):
 
     def insert_text(self, text, target_hwnd):
         """Paste *text* at the cursor of the window that was active, then restore the clipboard."""
+        mime = QMimeData()
+        mime.setText(text)
+        self._paste(mime, target_hwnd, "De aanhef staat op het klembord. Plak met Ctrl+V.")
+
+    def _paste(self, mime, target_hwnd, fallback_message, restore_after=1500):
         clipboard = QApplication.clipboard()
         backup = QMimeData()
         current = clipboard.mimeData()
         if current is not None:
             for fmt in current.formats():
                 backup.setData(fmt, current.data(fmt))
-        clipboard.setText(text)
+        clipboard.setMimeData(mime)
 
         def restore():
             clipboard.setMimeData(backup)
@@ -360,11 +500,11 @@ class MainWindow(QMainWindow):
         def paste():
             try:
                 press_combo(_keyboard(), "Ctrl+V")
-                QTimer.singleShot(1500, restore)
+                QTimer.singleShot(restore_after, restore)
             except Exception:
-                # Paste failed: leave the aanhef on the clipboard so Ctrl+V by hand works.
+                # Paste failed: leave it on the clipboard so Ctrl+V by hand works.
                 if self.tray:
-                    self.tray.showMessage(APP_NAME, "De aanhef staat op het klembord. Plak met Ctrl+V.")
+                    self.tray.showMessage(APP_NAME, fallback_message)
 
         def focus_target():
             if target_hwnd and winapi.IS_WINDOWS:
@@ -402,6 +542,7 @@ class MainWindow(QMainWindow):
     # ----------------------------------------------------------- lifecycle
     def show_window(self):
         self.library.refresh_if_old()
+        self.scans.refresh_if_old()
         self.update_folder_info()
         self.showNormal()
         self.raise_()
