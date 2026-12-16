@@ -16,6 +16,40 @@ SKIP_NAMES = {"desktop.ini", "thumbs.db", ".ds_store"}
 SKIP_SUFFIXES = {".lnk", ".tmp", ".part", ".crdownload", ".ini", ".db"}
 
 
+def find_scans_folder(near=()):
+    """Look for a folder called 'scans' (any case, spaces ignored) near the documents.
+
+    Checks the given folders and their parent folders, then Documenten, Bureaublad
+    and OneDrive. Returns the path as text, or "" if none is found.
+    """
+    home = Path.home()
+    bases = []
+    for folder in near:
+        p = Path(folder).expanduser()
+        while True:
+            bases.append(p)
+            if p == home or p.parent == p:
+                break
+            p = p.parent
+    for sub in ("Documents", "Documenten", "Desktop", "Bureaublad",
+                "OneDrive/Documents", "OneDrive/Documenten", "OneDrive/Desktop", "OneDrive/Bureaublad"):
+        bases.append(home / sub)
+    bases.append(home)
+    seen = set()
+    for base in bases:
+        if base in seen:
+            continue
+        seen.add(base)
+        try:
+            children = list(os.scandir(base))
+        except OSError:
+            continue
+        for entry in children:
+            if entry.is_dir() and entry.name.strip().casefold() == "scans":
+                return entry.path
+    return ""
+
+
 def _norm(value):
     return " ".join(value.casefold().replace("_", " ").replace("-", " ").split())
 

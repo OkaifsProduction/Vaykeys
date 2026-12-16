@@ -148,24 +148,29 @@ class DocPickerDialog(QDialog):
     """Small window with one field: type the surname, press Enter.
 
     While typing, the matching ID documents appear right away (the list of
-    documents is kept in memory). Enter takes the highlighted one; ↑↓ choose.
-    Only reads existing documents in the chosen folder. Nothing is written.
+    documents is kept in memory), followed by the scans with that name.
+    Enter takes the highlighted row: an ID document inserts the aanhef, a scan
+    is attached to the mail. ↑↓ choose. Nothing is ever written or changed.
     """
     HINT = "Typ de achternaam en druk op Enter."
+    MAX_SCANS = 10
 
-    def __init__(self, block, parent=None, test_mode=False, library=None):
+    def __init__(self, block, parent=None, test_mode=False, library=None, scans=None):
         super().__init__(parent)
         if library is None:
             from .library import Library
             library = Library(block, prefetch=False)
         self.library = library
+        self.scans = scans
         self.block = block
-        self.matches = []
+        self.matches = []       # ID documents shown
+        self.rows = []          # [("doc" | "scan", Path)] in list order
         self.selected_text = ""
         self.selected_path = None
+        self.selected_paths = []  # scans to attach
         self.setWindowTitle("Vaykeys")
         self.setWindowFlags(Qt.Dialog | Qt.WindowStaysOnTopHint | Qt.WindowCloseButtonHint)
-        self.setFixedWidth(440)
+        self.setFixedWidth(500 if scans is not None else 440)
 
         lay = QVBoxLayout(self)
         lay.setContentsMargins(18, 16, 18, 16)
@@ -193,16 +198,24 @@ class DocPickerDialog(QDialog):
         self.adjustSize()
         self.library.refresh_if_old()   # new documents show up without restarting
         self.library.warm_word()        # old .doc files: Word starts while you type
+        if self.scans is not None:
+            self.scans.refresh_if_old()
 
-    # arrow keys in the name field move through the list
+    # arrow keys in the name field move through the list (skipping the headers)
     def eventFilter(self, obj, event):
         if obj is self.search_box and event.type() == event.Type.KeyPress and self.results.isVisible():
             if event.key() in (Qt.Key_Down, Qt.Key_Up):
                 step = 1 if event.key() == Qt.Key_Down else -1
-                row = max(0, min(self.results.count() - 1, self.results.currentRow() + step))
-                self.results.setCurrentRow(row)
+                row = self.results.currentRow() + step
+                while 0 <= row < self.results.count() and not self._choosable(row):
+                    row += step
+                if 0 <= row < self.results.count():
+                    self.results.setCurrentRow(row)
                 return True
         return super().eventFilter(obj, event)
+
+    def _choosable(self, row):
+        return 0 <= row < len(self.rows) and self.rows[row] is not None
 
     def showEvent(self, event):
         super().showEvent(event)
@@ -220,15 +233,37 @@ class DocPickerDialog(QDialog):
         self.status.setText(text)
         self.adjustSize()
 
+    def find_scans(self, query):
+        if self.scans is None or self.scans.items is None or self.scans.error:
+            return []
+        try:
+            return self.scans.search(query)[:self.MAX_SCANS]
+        except Exception:
+            return []
+
+    def _header(self, text):
+        item = QListWidgetItem(text)
+        item.setFlags(Qt.NoItemFlags)
+        f = item.font()
+        f.setPointSize(max(7, f.pointSize() - 2))
+        f.setBold(True)
+        item.setFont(f)
+        self.results.addItem(item)
+        self.rows.append(None)
+
     def show_matches(self, query, exact, similar, live=False):
         self.matches = exact + similar  # exact '<naam> id' first, then similar names
-        if not self.matches:
+        scan_paths = self.find_scans(query)
+        self.rows = []
+        self.results.clear()
+        if not self.matches and not scan_paths:
             self.results.hide()
             self.adjustSize()
             return
         root = self.library.folder
         stems = [p.stem.casefold() for p in self.matches]
-        self.results.clear()
+        if self.matches and scan_paths:
+            self._header("AANHEF INVOEGEN")
         for path in self.matches:
             # Same file name in two subfolders: show the subfolder too.
             try:
@@ -238,12 +273,32 @@ class DocPickerDialog(QDialog):
             item = QListWidgetItem(text)
             item.setToolTip(str(path))
             self.results.addItem(item)
-        self.results.setCurrentRow(0)
+            self.rows.append(("doc", path))
+        if scan_paths:
+            import datetime
+            self._header("SCAN ALS BIJLAGE")
+            for path in scan_paths:
+                try:
+                    when = datetime.datetime.fromtimestamp(path.stat().st_mtime).strftime("%d-%m-%Y")
+                except OSError:
+                    when = ""
+                item = QListWidgetItem(f"📎  {path.name}" + (f"   ·   {when}" if when else ""))
+                item.setToolTip(str(path))
+                self.results.addItem(item)
+                self.rows.append(("scan", path))
+        first = next(i for i, r in enumerate(self.rows) if r is not None)
+        self.results.setCurrentRow(first)
+        self.results.setMaximumHeight(150 if not scan_paths else 300)
         self.results.show()
-        if len(self.matches) == 1:
+        if not self.matches:
+            self.set_status(f"Geen ID-document voor '{query}', wel scans. Kies met ↑↓ en Enter = bijlage.")
+        elif len(self.rows) == 1:
             self.set_status("Druk Enter om in te voegen.")
         elif exact:
-            self.set_status(f"Enter = {self.results.item(0).text()}. Andere naam? Kies met ↑↓ en Enter.")
+            extra = " Scan als bijlage? ↓ en Enter." if scan_paths else ""
+            if len(self.matches) > 1:
+                extra = " Andere naam" + (" of scan" if scan_paths else "") + "? Kies met ↑↓ en Enter."
+            self.set_status(f"Enter = aanhef van {self.results.item(first).text()}.{extra}")
         elif live:
             self.set_status("Kies met ↑↓ en druk Enter.")
         else:
@@ -253,40 +308,46 @@ class DocPickerDialog(QDialog):
         """Show the matching names while typing (from memory, so instant)."""
         query = text.strip()
         if len(query) < 2 or self.library.entries is None:
-            self.matches = []
+            self.matches, self.rows = [], []
             self.results.hide()
             self.set_status(self.HINT)
             return
         try:
             exact, similar = self.library.search(query)
         except Exception:
-            return  # shown on Enter
+            exact, similar = [], []  # shown on Enter
         self.show_matches(query, exact, similar, live=True)
-        if not self.matches:
-            self.set_status(f"Nog geen ID-document voor '{query}'.")
+        if not self.rows:
+            self.set_status(f"Nog geen ID-document of scan voor '{query}'.")
 
     def on_enter(self):
         query = self.search_box.text().strip()
         if not query:
             return
-        if self.results.isVisible() and self.matches:
+        if self.results.isVisible() and self._choosable(self.results.currentRow()):
             self.choose(self.results.currentRow())
             return
         try:
             exact, similar = self.library.search(query, rescan_if_missing=True)
         except Exception as exc:
-            self.set_status(f"⚠  {exc}")
-            return
+            if not self.find_scans(query):
+                self.set_status(f"⚠  {exc}")
+                return
+            exact, similar = [], []
         self.show_matches(query, exact, similar)
-        if not self.matches:
+        if not self.rows:
             self.set_status(f"⚠  Geen document '{query} id' gevonden.")
-        elif len(self.matches) == 1:
+        elif len(self.rows) == 1:
             self.choose(0)
 
     def choose(self, row):
-        if not (0 <= row < len(self.matches)):
+        if not self._choosable(row):
             return
-        path = self.matches[row]
+        kind, path = self.rows[row]
+        if kind == "scan":
+            self.selected_paths = [path]
+            self.accept()
+            return
         job = self.library.request(path)
         if not job.done.is_set():
             self.set_status(f"{path.name} wordt gelezen…")

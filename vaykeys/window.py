@@ -23,14 +23,14 @@ from . import winapi
 from .documents import AANHEF
 from .library import Library
 from .keys import press_combo
-from .scans import DEFAULT_SCANS_FOLDER, NoMailOpen, ScanLibrary, attach_with_outlook
+from .scans import DEFAULT_SCANS_FOLDER, NoMailOpen, ScanLibrary, attach_with_outlook, find_scans_folder
 from .listeners import HotkeyManager
 from .store import Store
 from .themes import THEMES, DEFAULT_THEME, stylesheet
 from .widgets import DocPickerDialog, ScanPickerDialog, ThemePreview, button, card, label, make_icon, KeyBadge
 
 APP_NAME = "Vaykeys"
-VERSION = "1.6"
+VERSION = "1.7"
 DEFAULT_HOTKEY = "Ctrl+Alt+B"
 DEFAULT_SCAN_HOTKEY = "Ctrl+Alt+S"
 
@@ -87,7 +87,7 @@ class MainWindow(QMainWindow):
 
         self.library = Library(dict(AANHEF, folder=self.store.get_setting("folder", AANHEF["folder"])))
         self.library.indexed.connect(self.update_folder_info)
-        self.scans = ScanLibrary(self.store.get_setting("scans_folder", DEFAULT_SCANS_FOLDER))
+        self.scans = ScanLibrary(self.initial_scans_folder())
         self.scans.indexed.connect(self.update_folder_info)
 
         self.setWindowTitle(APP_NAME)
@@ -137,7 +137,9 @@ class MainWindow(QMainWindow):
         steps = [
             ("1", "Zet je cursor in Word of Outlook, op de plek waar de aanhef moet komen."),
             ("2", None),
-            ("3", "Typ de achternaam (hoofdletters of kleine letters, maakt niet uit) en druk Enter. Klaar."),
+            ("3", "Typ de achternaam (hoofdletters of kleine letters, maakt niet uit) en druk Enter. Klaar. "
+                  "Onder de aanhef staan ook de scans van die persoon: kies er een met ↓ en Enter om ze "
+                  "als bijlage aan je mail toe te voegen."),
         ]
         for n, text in steps:
             row = QHBoxLayout()
@@ -187,16 +189,19 @@ class MainWindow(QMainWindow):
         # Scans as attachment
         c, l = card(8)
         l.addWidget(label("SCAN ALS BIJLAGE IN OUTLOOK", "caption"))
+        l.addWidget(label("Typ in het venster van de aanhef een naam: de scans met die naam staan eronder. "
+                          "Kies er een met ↓ en Enter, en ze komt als bijlage in de mail die je schrijft.",
+                          "help", wrap=True))
         row = QHBoxLayout()
         row.setSpacing(8)
-        row.addWidget(label("In een mail die je schrijft: druk", None))
+        row.addWidget(label("Ook via", None))
         self.badge2 = KeyBadge("")
         row.addWidget(self.badge2)
-        row.addWidget(label("— zoek de scan en druk Enter.", None))
+        row.addWidget(label("— alleen de scans, nieuwste bovenaan.", None))
         row.addStretch()
         l.addLayout(row)
         row = QHBoxLayout()
-        self.scans_edit = QLineEdit(self.store.get_setting("scans_folder", DEFAULT_SCANS_FOLDER))
+        self.scans_edit = QLineEdit(self.scans.folder)
         self.scans_edit.setReadOnly(True)
         change = button("Wijzigen…", "quiet")
         change.clicked.connect(self.choose_scans_folder)
@@ -274,6 +279,17 @@ class MainWindow(QMainWindow):
         self.tray.activated.connect(lambda r: self.show_window() if r == QSystemTrayIcon.Trigger else None)
         self.tray.setToolTip(APP_NAME)
         self.tray.show()
+
+    def initial_scans_folder(self):
+        """The chosen scans folder; the first time, Vaykeys looks for a folder called 'scans' itself."""
+        chosen = self.store.get_setting("scans_folder")
+        if chosen and Path(chosen).is_dir():
+            return chosen
+        found = find_scans_folder([self.store.get_setting("folder", AANHEF["folder"])])
+        if found:
+            self.store.set_setting("scans_folder", found)
+            return found
+        return chosen or DEFAULT_SCANS_FOLDER
 
     # ------------------------------------------------------------- state
     def apply_theme(self, key):
@@ -404,9 +420,17 @@ class MainWindow(QMainWindow):
         self.picker_open = True
         target = winapi.foreground_window()  # Word / Outlook, where the cursor is
         try:
-            dialog = DocPickerDialog(self.block(), library=self.library)
-            if dialog.exec() == QDialog.DialogCode.Accepted and dialog.selected_text:
-                self.insert_text(dialog.selected_text, target)
+            dialog = DocPickerDialog(self.block(), library=self.library, scans=self.scans)
+            if dialog.exec() == QDialog.DialogCode.Accepted:
+                if dialog.selected_paths:
+                    program = winapi.process_name(target).casefold()
+                    if program == "winword.exe":
+                        self.notify("Een scan als bijlage kan alleen in een mail. Zet je cursor in een "
+                                    "Outlook-mail en probeer opnieuw.", warn=True)
+                    else:
+                        self.attach_files(dialog.selected_paths, target, program)
+                elif dialog.selected_text:
+                    self.insert_text(dialog.selected_text, target)
         finally:
             self.picker_open = False
 
@@ -473,8 +497,12 @@ class MainWindow(QMainWindow):
                     restore_after=3000)
 
     def try_it(self):
-        dialog = DocPickerDialog(self.block(), self, test_mode=True, library=self.library)
-        if dialog.exec() == QDialog.DialogCode.Accepted and dialog.selected_text:
+        dialog = DocPickerDialog(self.block(), self, test_mode=True, library=self.library, scans=self.scans)
+        if dialog.exec() == QDialog.DialogCode.Accepted and dialog.selected_paths:
+            QMessageBox.information(self, APP_NAME, f"Gekozen scan: {dialog.selected_paths[0].name}\n\n"
+                                                    "Met de sneltoets in een Outlook-mail wordt die als bijlage "
+                                                    "toegevoegd.")
+        elif dialog.result() == QDialog.DialogCode.Accepted and dialog.selected_text:
             QMessageBox.information(self, APP_NAME,
                                     f"Gevonden in {dialog.selected_path.name}:\n\n{dialog.selected_text}\n\n"
                                     "Met de sneltoets in Word of Outlook komt deze tekst op de plek van je cursor.")

@@ -4,15 +4,16 @@
 
 **Vaykeys** is a lightweight Windows desktop tool for legal professionals. Press **Ctrl+Alt+B** in Outlook or Word,
 type a client's surname, and Vaykeys finds that client's ID document, reads the standard intro word for word, and
-pastes it at your cursor. Press **Ctrl+Alt+S** while writing a mail to attach a scan from
-your scans folder. Everything runs locally: documents are only read, never changed, and no data ever leaves
+pastes it at your cursor. In the same window, the scans with that name are listed below the intro: pick one
+to attach it to the Outlook mail you are writing. Everything runs locally: documents are only read, never changed, and no data ever leaves
 your computer.
 
 ▶ [Demo video](media/vaykeys_demo.mp4)
 
 **Features**
 - Ctrl+Alt+B: insert the intro, in Outlook and Word
-- Ctrl+Alt+S: attach a scan (e.g. a court order) to the Outlook mail you are writing, picked from your scans folder
+- Same shortcut: attach a client's scan (e.g. a court order) to the Outlook mail you are writing
+- Ctrl+Alt+S: browse all scans, newest first
 - Search by surname, upper or lower case; similar names appear as you type
 - Copies the text literally from the existing Word document (.doc, .docx, .docm, .txt)
 - 100% local and read-only: no cloud, no changes to your files
@@ -22,7 +23,7 @@ your computer.
 
 ---
 
-## Nederlands — Vaykeys 1.6
+## Nederlands — Vaykeys 1.7
 
 **De aanhef uit je bestaande ID-documenten, met één sneltoets op de plek van je cursor.**
 
@@ -36,15 +37,15 @@ Al **terwijl je typt** verschijnen de namen die passen. Zijn er **gelijkaardige 
 `PEETERS Jan id`, `PEETERSEN id`), dan staat de exacte naam bovenaan en is ze al geselecteerd: druk Enter, of kies
 een andere met ↑↓. Bij een tikfout stelt Vaykeys de namen voor die erop lijken. **Esc** sluit het venster.
 
-## Scan als bijlage in Outlook (nieuw in 1.6)
-1. Je schrijft een mail in **Outlook** (nieuwe mail of antwoord).
-2. Druk **Ctrl+Alt+S**. Er opent een venster met je **nieuwste scans** bovenaan.
-3. Typ een naam of een woord uit de bestandsnaam (bijv. `vermeulen beschikking`) en druk **Enter**.
-4. De scan staat als **bijlage** in je mail.
+## Scan als bijlage in Outlook
+Met dezelfde sneltoets **Ctrl+Alt+B**:
+1. Je schrijft een mail in **Outlook** (nieuwe mail of antwoord) en drukt **Ctrl+Alt+B**.
+2. Typ de achternaam. Bovenaan staat de **aanhef**, daaronder de **scans** met die naam (nieuwste eerst).
+3. **Enter** = aanhef invoegen. **↓ en Enter** = die scan als **bijlage** in je mail.
 
-* Meerdere bestanden tegelijk: **Shift+↓** en dan Enter.
-* De map met scans stel je in onder *Scan als bijlage in Outlook → Wijzigen…*. Submappen worden ook doorzocht.
-* Een scan die net binnenkomt, staat er meteen bij (de lijst wordt vernieuwd telkens je het venster opent).
+* De map **scans** zoekt Vaykeys de eerste keer zelf (naast je documenten, in Documenten, op het bureaublad of in
+  OneDrive). Staat ze ergens anders, kies ze dan onder *Scan als bijlage in Outlook → Wijzigen…*.
+* Alleen scans nodig? **Ctrl+Alt+S** toont al je scans, nieuwste bovenaan; meerdere tegelijk met **Shift+↓**.
 * Outlook voegt een **kopie** toe aan de mail. De scan zelf wordt niet verplaatst, hernoemd of gewijzigd.
 * Klassieke Outlook: de bijlage wordt rechtstreeks toegevoegd. Nieuwe Outlook of Outlook in de browser:
   Vaykeys plakt het bestand in je mail, wat ook een bijlage maakt.
